@@ -46,14 +46,19 @@ end
 Vector3.__div = function(a, b)
     return Vector3.new(a.X / b, a.Y / b, a.Z / b)
 end
+Vector3.__unm = function(a)
+    return Vector3.new(-a.X, -a.Y, -a.Z)
+end
 
--- Load a validator and its spec as one chunk:
---  * drop the module's final `return <Name>` so the spec can see the local
---  * drop the spec's `require(script.Parent...)` line
+-- Load a validator and one of its test files as a single chunk:
+--  * drop the module's final `return <Name>` so the tests can see the local
+--  * drop the test file's `require(script.Parent...)` line
 --  * replace the module-type aliases with `any` (types vanish at runtime)
-local function runSpec(moduleName: string)
+-- kind is "spec" (hand-picked examples) or "fuzz" (generated properties).
+local function runSpec(moduleName: string, kind: string?)
+    kind = kind or "spec"
     local moduleSrc = fs.readFile(`{VALIDATION_DIR}/{moduleName}.luau`)
-    local specSrc = fs.readFile(`{VALIDATION_DIR}/{moduleName}.spec.luau`)
+    local specSrc = fs.readFile(`{VALIDATION_DIR}/{moduleName}.{kind}.luau`)
 
     moduleSrc = moduleSrc:gsub(`return {moduleName}%s*$`, "")
     specSrc = specSrc:gsub(`local {moduleName} = require%(script%.Parent%.{moduleName}%)`, "")
@@ -63,8 +68,9 @@ local function runSpec(moduleName: string)
         injectGlobals = true,
         environment = { Vector3 = Vector3 },
     })
-    chunk() -- a failing assert inside the spec errors here
-    print(`PASS {moduleName}.spec.luau`)
+    chunk() -- a failing assert inside the tests errors here
+    print(`PASS {moduleName}.{kind}.luau`)
 end
 
 runSpec("ArcValidator")
+runSpec("ArcValidator", "fuzz")

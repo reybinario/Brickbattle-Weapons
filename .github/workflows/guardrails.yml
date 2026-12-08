@@ -28,6 +28,10 @@ jobs:
           echo "$HOME/.aftman/bin" >> "$GITHUB_PATH"
 
       - name: Install pinned tools
+        env:
+          # Authenticated lookups: rokit resolves each pinned release through
+          # the GitHub API, and the anonymous rate limit flakes with a 403.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           rokit install --no-trust-check
           aftman install --no-trust-check

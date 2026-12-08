@@ -1,0 +1,115 @@
+# Guardrails: deterministic checks on every PR and push to main.
+# Each check pins its tool versions (rokit.toml / aftman.toml) so results
+# are reproducible locally with the same commands.
+name: guardrails
+
+on:
+  pull_request: # any target branch, so stacked PRs get checked too
+  push:
+    branches: [main]
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # needed to diff changed files against the base
+
+      - name: Install tool managers
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -sSLo rokit.zip https://github.com/rojo-rbx/rokit/releases/download/v1.2.0/rokit-1.2.0-linux-x86_64.zip
+          unzip -o rokit.zip -d "$HOME/.local/bin"
+          curl -sSLo aftman.zip https://github.com/LPGhatguy/aftman/releases/download/v0.3.0/aftman-0.3.0-linux-x86_64.zip
+          unzip -o aftman.zip -d "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.rokit/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.aftman/bin" >> "$GITHUB_PATH"
+
+      - name: Install pinned tools
+        run: |
+          rokit install --no-trust-check
+          aftman install --no-trust-check
+
+      - name: Fetch wally packages (for dependency types)
+        run: |
+          wally install
+          rojo sourcemap default.project.json -o sourcemap-ci.json
+          # Attaches wally package types to the sourcemap; non-fatal because
+          # the typecheck still runs on the plain sourcemap.
+          wally-package-types --sourcemap sourcemap-ci.json Packages || echo "package types step skipped"
+
+      - name: Format check (changed files only)
+        # Format-on-touch: untouched legacy files keep their current style.
+        run: |
+          if [ -n "${{ github.base_ref }}" ]; then
+            git fetch origin "${{ github.base_ref }}" --depth=1
+            BASE="origin/${{ github.base_ref }}"
+          else
+            BASE="HEAD~1"
+          fi
+          FILES=$(git diff --name-only --diff-filter=ACMR "$BASE...HEAD" -- '*.luau' '*.lua')
+          if [ -n "$FILES" ]; then
+            stylua --check $FILES
+          else
+            echo "No Luau files changed."
+          fi
+
+      - name: Lint (changed files only, errors fail)
+        run: |
+          if [ -n "${{ github.base_ref }}" ]; then
+            BASE="origin/${{ github.base_ref }}"
+          else
+            BASE="HEAD~1"
+          fi
+          FILES=$(git diff --name-only --diff-filter=ACMR "$BASE...HEAD" -- '*.luau' '*.lua')
+          if [ -n "$FILES" ]; then
+            selene --display-style=json $FILES > selene-out.json || true
+            if jq -e 'select(.severity == "Error")' selene-out.json > /dev/null; then
+              selene $FILES || true
+              exit 1
+            fi
+            echo "No lint errors in changed files."
+          else
+            echo "No Luau files changed."
+          fi
+
+      - name: Typecheck (strict ratchet)
+        # Strict mode must not get worse: the error count may only drop.
+        # Lower tests/typecheck-baseline.txt whenever a PR fixes errors.
+        run: |
+          curl -sSLo globalTypes.d.lua https://raw.githubusercontent.com/JohnnyMorganz/luau-lsp/1.70.1/scripts/globalTypes.d.lua
+          luau-lsp analyze --definitions=globalTypes.d.lua --sourcemap=sourcemap-ci.json src > typecheck-out.txt || true
+          ERRORS=$(grep -c "TypeError" typecheck-out.txt || true)
+          BASELINE=$(cat tests/typecheck-baseline.txt)
+          echo "strict type errors: $ERRORS (baseline: $BASELINE)"
+          if [ "$ERRORS" -gt "$BASELINE" ]; then
+            echo "::error::Typecheck regressed by $((ERRORS - BASELINE)) errors"
+            grep "TypeError" typecheck-out.txt | head -20
+            exit 1
+          fi
+
+      - name: Headless spec tests
+        run: lune run tests/run-headless
+
+      - name: Blink generated code is fresh
+        # Regenerate network code from the schema; a diff (ignoring
+        # whitespace, since editors trim trailing spaces on save) means
+        # someone edited generated files or forgot to rerun blink.
+        run: |
+          blink network.blink
+          git diff --exit-code --ignore-all-space -- src/ || {
+            echo "::error::Generated network code is stale. Run: blink network.blink"
+            exit 1
+          }
+
+      - name: Client never requires server modules
+        # Client code runs on player devices; requiring server modules
+        # there breaks at runtime and leaks server authority.
+        run: |
+          if grep -rn --include='*.luau' --include='*.lua' -E 'require\([^)]*VulcanServer' src/BrickbattleWeapons/MainModule/VulcanClient; then
+            echo "::error::Client code must not require VulcanServer modules"
+            exit 1
+          fi
+          echo "Boundary check passed."

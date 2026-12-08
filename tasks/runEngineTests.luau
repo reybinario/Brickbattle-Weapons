@@ -17,5 +17,5 @@ local passed, failed, skipped = runAll()
 print(("engine tests: %d passed, %d failed, %d skipped"):format(passed, failed, skipped))
 
 if failed > 0 then
-	error("engine tests failed", 0)
+    error("engine tests failed", 0)
 end

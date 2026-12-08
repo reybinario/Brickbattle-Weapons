@@ -63,7 +63,10 @@ jobs:
           ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
           ROBLOX_UNIVERSE_ID: ${{ vars.ROBLOX_TEST_UNIVERSE_ID }}
           ROBLOX_PLACE_ID: ${{ vars.ROBLOX_TEST_PLACE_ID }}
-        run: sh scripts/shell/run-engine-tests.sh test.project.json tasks/runEngineTests.luau 2>&1 | tee /tmp/engine-test-output.txt
+        run: |
+          # pipefail: without it the tee below would swallow the test exit code.
+          set -o pipefail
+          sh scripts/shell/run-engine-tests.sh test.project.json tasks/runEngineTests.luau 2>&1 | tee /tmp/engine-test-output.txt
 
       - name: Write results summary
         if: ${{ always() && steps.creds.outputs.configured == 'true' }}

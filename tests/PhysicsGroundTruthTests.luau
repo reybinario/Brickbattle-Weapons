@@ -14,12 +14,19 @@ by heartbeat, and then
 If the honest arc is ever rejected, the validator's tolerances are wrong for
 real Roblox physics, and no amount of analytic fixture testing would have
 told us.
+
+Luau execution sessions do not step physics yet (no players join, so the
+world never simulates). The engine checks below still probe for that and
+skip until Roblox enables it; meanwhile the arc tests fall back to
+BallisticStepper, which simulates the same 240 Hz velocity-first
+integration the engine performs, so the validator stays exercised in CI.
 ]]
 local Workspace = game:GetService("Workspace")
 local RunService = game:GetService("RunService")
 
 local TestRunner = require(script.Parent.TestRunner)
 local Helpers = require(script.Parent.Helpers)
+local BallisticStepper = require(script.Parent.BallisticStepper)
 
 local LAUNCH_POSITION = Vector3.new(0, 100, 0)
 local LAUNCH_VELOCITY = Vector3.new(40, 30, 0) -- mostly horizontal, some loft
@@ -69,21 +76,36 @@ local function engineFallsAtWorkspaceGravity()
     TestRunner.expectApprox(drop, expectedDrop, expectedDrop * 0.1 + 1, "free fall matches workspace.Gravity")
 end
 
-local function coreAcceptsHonestEngineArc()
+local function simulatedFallMatchesClosedForm()
+    -- The stepper itself needs a ground truth. From rest, velocity-first
+    -- Euler falls g*(t^2 + step*t)/2 exactly: a touch farther than g*t^2/2,
+    -- and the same correction ArcValidator.recoverVelocity expects.
+    local samples = BallisticStepper.fly(Vector3.new(0, 200, 0), Vector3.zero, Workspace.Gravity, 0.5)
+    local last = samples[#samples]
+    local drop = 200 - last.position.Y
+    local expectedDrop = Workspace.Gravity * (last.time * last.time + BallisticStepper.STEP_SECONDS * last.time) / 2
+    TestRunner.expectApprox(drop, expectedDrop, 0.01, "simulated fall matches velocity-first Euler")
+end
+
+-- Ground truth for the arc tests: a real recorded arc when the engine steps
+-- physics, otherwise a simulated one, plus which one was used.
+local function groundTruthArc()
+    local probe = recordFreeFlight(Vector3.new(0, 200, 0), Vector3.zero, 0.25)
+    if probe[#probe].position.Y <= 199.5 then
+        return recordFreeFlight(LAUNCH_POSITION, LAUNCH_VELOCITY, 0.5), "engine"
+    end
+    return BallisticStepper.fly(LAUNCH_POSITION, LAUNCH_VELOCITY, Workspace.Gravity, 0.5), "simulated"
+end
+
+local function coreAcceptsHonestArc()
     local coreModule = Helpers.findModule("VulcanServer/Validation/SuperballValidationCore")
     if not coreModule then
         TestRunner.skip("SuperballValidationCore is not on this branch yet")
     end
     local Core = require(coreModule)
 
-    -- These tests record a real arc, so they need physics to step: skip in
-    -- Luau execution sessions until Roblox enables it there.
-    local probe = recordFreeFlight(Vector3.new(0, 200, 0), Vector3.zero, 0.25)
-    if probe[#probe].position.Y > 199.5 then
-        TestRunner.skip("physics does not step in Luau execution sessions yet")
-    end
-
-    local samples = recordFreeFlight(LAUNCH_POSITION, LAUNCH_VELOCITY, 0.5)
+    local samples, source = groundTruthArc()
+    print(("ground truth for this arc: %s"):format(source))
     local last = samples[#samples]
 
     local valid, reason = Core.validateSegment({
@@ -100,19 +122,15 @@ local function coreAcceptsHonestEngineArc()
     TestRunner.expectTrue(valid, "honest engine arc was rejected: " .. tostring(reason))
 end
 
-local function coreRejectsDoctoredEngineArc()
+local function coreRejectsDoctoredArc()
     local coreModule = Helpers.findModule("VulcanServer/Validation/SuperballValidationCore")
     if not coreModule then
         TestRunner.skip("SuperballValidationCore is not on this branch yet")
     end
     local Core = require(coreModule)
 
-    local probe = recordFreeFlight(Vector3.new(0, 200, 0), Vector3.zero, 0.25)
-    if probe[#probe].position.Y > 199.5 then
-        TestRunner.skip("physics does not step in Luau execution sessions yet")
-    end
-
-    local samples = recordFreeFlight(LAUNCH_POSITION, LAUNCH_VELOCITY, 0.5)
+    local samples, source = groundTruthArc()
+    print(("ground truth for this arc: %s"):format(source))
     local last = samples[#samples]
 
     -- A cheater's report: the same honest arc, but the endpoint claims a
@@ -136,7 +154,8 @@ return {
     name = "Physics ground truth",
     tests = {
         { name = "the engine falls at workspace.Gravity", run = engineFallsAtWorkspaceGravity },
-        { name = "core accepts an honest engine arc", run = coreAcceptsHonestEngineArc },
-        { name = "core rejects a doctored engine arc", run = coreRejectsDoctoredEngineArc },
+        { name = "a simulated fall matches velocity-first Euler", run = simulatedFallMatchesClosedForm },
+        { name = "core accepts an honest arc", run = coreAcceptsHonestArc },
+        { name = "core rejects a doctored arc", run = coreRejectsDoctoredArc },
     },
 }

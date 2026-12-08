@@ -1,0 +1,5 @@
+# Formatting rules for StyLua. These match the style the rewritten modules
+# already use: 4-space indentation, 120-column lines.
+indent_type = "Spaces"
+indent_width = 4
+column_width = 120

@@ -10,6 +10,7 @@ local Workspace = game:GetService("Workspace")
 
 local TestRunner = require(script.Parent.TestRunner)
 local Helpers = require(script.Parent.Helpers)
+local BallisticStepper = require(script.Parent.BallisticStepper)
 
 local validatorModule = Helpers.findModule("VulcanServer/Validation/UpdateValidator")
 local repositoryModule = Helpers.findModule("VulcanServer/State/StateRepository")
@@ -69,6 +70,24 @@ local function honestUpdateIsAccepted()
         position = Helpers.freeFallPosition(ORIGIN, VELOCITY, launchAge, Workspace.Gravity),
     })
     TestRunner.expectTrue(valid, "an honest free-flight update was rejected")
+
+    StateRepository.deletePlayerState(player)
+end
+
+local function steppedUpdateIsAccepted()
+    needValidator()
+    local launchAge = 0.1
+    local player, count = registerShot("UpdateStepped", launchAge)
+
+    -- An honest client's ball is stepped by the engine (240 Hz
+    -- velocity-first Euler), not placed by the closed form. The validator's
+    -- tolerances have to take that, since that is what real packets carry.
+    local valid = UpdateValidator.validateSuperballUpdate(player, {
+        count = count,
+        timestamp = serverClockTicks(),
+        position = BallisticStepper.positionAfter(ORIGIN, VELOCITY, Workspace.Gravity, launchAge),
+    })
+    TestRunner.expectTrue(valid, "a stepped-physics update was rejected")
 
     StateRepository.deletePlayerState(player)
 end
@@ -141,6 +160,7 @@ return {
     name = "UpdateValidator",
     tests = {
         { name = "an honest free-flight update is accepted", run = honestUpdateIsAccepted },
+        { name = "a stepped-physics update is accepted", run = steppedUpdateIsAccepted },
         { name = "a teleported update is rejected", run = teleportedUpdateIsRejected },
         { name = "a stale timestamp is rejected", run = staleTimestampIsRejected },
         { name = "an update past the free-flight window is rejected", run = updateBeyondFreeFlightWindowIsRejected },

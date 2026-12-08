@@ -20,6 +20,13 @@ local StateRepository = if repositoryModule then require(repositoryModule) else 
 local ORIGIN = Vector3.new(0, 100, 0)
 local VELOCITY = Vector3.new(40, 30, 0)
 
+-- Clients stamp packets with their estimate of the server clock in
+-- centisecond ticks (SuperballPhysicsSender does the same), so the tests
+-- stamp the same way instead of sending raw seconds.
+local function serverClockTicks()
+    return math.round(Workspace:GetServerTimeNow() * 100) % 65536
+end
+
 local function needValidator()
     if not UpdateValidator then
         TestRunner.skip("UpdateValidator is not on this branch yet")
@@ -58,7 +65,7 @@ local function honestUpdateIsAccepted()
 
     local valid = UpdateValidator.validateSuperballUpdate(player, {
         count = count,
-        timestamp = Workspace:GetServerTimeNow(),
+        timestamp = serverClockTicks(),
         position = Helpers.freeFallPosition(ORIGIN, VELOCITY, launchAge, Workspace.Gravity),
     })
     TestRunner.expectTrue(valid, "an honest free-flight update was rejected")
@@ -73,7 +80,7 @@ local function teleportedUpdateIsRejected()
 
     local valid = UpdateValidator.validateSuperballUpdate(player, {
         count = count,
-        timestamp = Workspace:GetServerTimeNow(),
+        timestamp = serverClockTicks(),
         position = Helpers.freeFallPosition(ORIGIN, VELOCITY, launchAge, Workspace.Gravity) + Vector3.new(50, 0, 0),
     })
     TestRunner.expectFalse(valid, "a teleported update was accepted")
@@ -86,10 +93,10 @@ local function staleTimestampIsRejected()
     local launchAge = 0.1
     local player, count = registerShot("UpdateStale", launchAge)
 
-    -- A replayed (or grossly skewed) packet: 10 seconds old.
+    -- A replayed (or grossly skewed) packet: 10 seconds old = 1000 ticks.
     local valid = UpdateValidator.validateSuperballUpdate(player, {
         count = count,
-        timestamp = Workspace:GetServerTimeNow() - 10,
+        timestamp = serverClockTicks() - 1000,
         position = Helpers.freeFallPosition(ORIGIN, VELOCITY, launchAge, Workspace.Gravity),
     })
     TestRunner.expectFalse(valid, "an update with a stale timestamp was accepted")
@@ -106,7 +113,7 @@ local function updateBeyondFreeFlightWindowIsRejected()
 
     local valid = UpdateValidator.validateSuperballUpdate(player, {
         count = count,
-        timestamp = Workspace:GetServerTimeNow(),
+        timestamp = serverClockTicks(),
         position = Helpers.freeFallPosition(ORIGIN, VELOCITY, 5, Workspace.Gravity),
     })
     TestRunner.expectFalse(valid, "an update past the free-flight window was accepted")
@@ -122,7 +129,7 @@ local function unknownProjectileIsRejected()
     -- Count 9 was never created on the server.
     local valid = UpdateValidator.validateSuperballUpdate(player, {
         count = 9,
-        timestamp = Workspace:GetServerTimeNow(),
+        timestamp = serverClockTicks(),
         position = ORIGIN,
     })
     TestRunner.expectFalse(valid, "an update for a never-created projectile was accepted")

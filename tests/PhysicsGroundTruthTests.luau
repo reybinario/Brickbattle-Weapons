@@ -50,6 +50,14 @@ local function recordFreeFlight(launchPosition: Vector3, launchVelocity: Vector3
 end
 
 local function engineFallsAtWorkspaceGravity()
+    -- Luau execution sessions do not step physics yet (no players join, so
+    -- the world never simulates). Probe with a real drop first: if the ball
+    -- has not moved, skip until Roblox enables physics there.
+    local probe = recordFreeFlight(Vector3.new(0, 200, 0), Vector3.zero, 0.25)
+    if probe[#probe].position.Y > 199.5 then
+        TestRunner.skip("physics does not step in Luau execution sessions yet")
+    end
+
     local samples = recordFreeFlight(Vector3.new(0, 200, 0), Vector3.zero, 0.5)
     TestRunner.expectTrue(#samples > 10, "recorded too few physics samples")
 
@@ -67,6 +75,13 @@ local function coreAcceptsHonestEngineArc()
         TestRunner.skip("SuperballValidationCore is not on this branch yet")
     end
     local Core = require(coreModule)
+
+    -- These tests record a real arc, so they need physics to step: skip in
+    -- Luau execution sessions until Roblox enables it there.
+    local probe = recordFreeFlight(Vector3.new(0, 200, 0), Vector3.zero, 0.25)
+    if probe[#probe].position.Y > 199.5 then
+        TestRunner.skip("physics does not step in Luau execution sessions yet")
+    end
 
     local samples = recordFreeFlight(LAUNCH_POSITION, LAUNCH_VELOCITY, 0.5)
     local last = samples[#samples]
@@ -91,6 +106,11 @@ local function coreRejectsDoctoredEngineArc()
         TestRunner.skip("SuperballValidationCore is not on this branch yet")
     end
     local Core = require(coreModule)
+
+    local probe = recordFreeFlight(Vector3.new(0, 200, 0), Vector3.zero, 0.25)
+    if probe[#probe].position.Y > 199.5 then
+        TestRunner.skip("physics does not step in Luau execution sessions yet")
+    end
 
     local samples = recordFreeFlight(LAUNCH_POSITION, LAUNCH_VELOCITY, 0.5)
     local last = samples[#samples]
